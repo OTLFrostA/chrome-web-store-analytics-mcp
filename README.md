@@ -42,3 +42,8 @@ Analytics and reviews use Google's official Chrome Web Store API. Metrics can la
 [Privacy policy](https://cws-analytics-mcp.cws-analytics-mcp.workers.dev/privacy) · [Support / issues](https://github.com/OTLFrostA/chrome-web-store-analytics-mcp/issues)
 
 Independent open-source project; not affiliated with Google, Chrome, Cloudflare, or OpenAI.
+
+## Independent website analytics
+
+- [Google Analytics 4](docs/ga4.md)
+- [Google Search Console](docs/gsc.md)
