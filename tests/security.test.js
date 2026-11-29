@@ -74,7 +74,8 @@ test("MCP tools use the verified subject directly, without an application-user l
   const source=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/resolveMcpOwner|app_user_identities|authenticatedOwnerId/);
   for(const tool of ['list_data_sources','register_data_source','begin_data_source_oauth',
-    'query_ga4','get_ga4_history','set_ga4_daily_collection','disconnect_data_source']){
+    'query_ga4','get_ga4_history','set_ga4_daily_collection','query_gsc','get_gsc_history',
+    'set_gsc_daily_collection','get_gsc_site','get_gsc_sitemaps','inspect_gsc_url','disconnect_data_source']){
     const start=source.indexOf("server.registerTool('"+tool+"'");
     assert.ok(start>=0,tool);
     const end=source.indexOf('server.registerTool(',start+1);

@@ -31,7 +31,8 @@ export function publicPage(pathname) {
     "<p>Connect your Google account through ChatGPT, add your public Chrome Web Store extension URL and Publisher ID, " +
     "then ask ChatGPT about installs, uninstalls, active users, impressions, page views, and available breakdowns.</p>" +
     "<p>We query Google on demand; enabling daily collection also saves account-scoped metric and ranking history in D1. " +
-    "Google organic search ranking is optional and uses a key you provide to SerpAPI. " +
+    "Google organic search ranking is optional and uses a key you provide to Bright Data. " +
+    "Independently authorize Google Analytics properties and Search Console properties to collect website traffic and Google search performance. " +
     "Your ChatGPT conversation may include returned statistics.</p>" +
     '<p><a href="/privacy">Privacy details</a> · <a href="' + SOURCE + '">Open-source repository</a></p>');
   if (pathname === "/privacy") return htmlPage("Privacy Policy",
@@ -51,6 +52,8 @@ export function publicPage(pathname) {
     "<p>Optional daily collection uses a separate encrypted Google refresh credential in Cloudflare KV " +
     "and periodically calls the same query-and-store services. Disabling the schedule stops periodic queries, " +
     "but does not disable storage for future on-demand queries.</p>" +
+    "<h2>Optional Google Analytics and Search Console</h2>" +
+    "<p>Independent source-specific read-only Google OAuth grants are encrypted in Cloudflare KV. We store GA4 daily statistics and source/medium breakdowns, and Search Console daily search metrics and query, page, country and device breakdowns in account-scoped D1. Sitemap and URL inspection information is read on request and not stored by our server. You can disconnect individual source grants or disable collection without deleting history; disconnecting your Google account removes your source data.</p>" +
     "<h2>Optional Google organic search ranking</h2>" +
     "<p>Google organic ranking is opt-in and uses each user's own Bright Data API token. " +
     "The token is verified and stored encrypted with AES-GCM in Cloudflare KV, never in D1 or source control. " +

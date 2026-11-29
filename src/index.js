@@ -8,6 +8,7 @@ import { oauthOptions, authorizedGoogleIdentity } from "./oauth-options.js";
 import { protectRegistration } from "./registration.js";
 import { handleCollectionSchedule } from "./collection/runner.js";
 import { collectScheduledGa4 } from './collection/ga4-schedule.js';
+import { collectScheduledGsc } from './collection/gsc-schedule.js';
 import { completeSourceOAuth } from './source-oauth.js';
 
 function consentPage(details, handle) {
@@ -163,6 +164,9 @@ export default {
       collectScheduledGa4(bindings, controller.scheduledTime)
         .then(result => console.log('Scheduled GA4 collection:', JSON.stringify(result)))
         .catch(() => console.error('Scheduled GA4 collection failed')),
+      collectScheduledGsc(bindings, controller.scheduledTime)
+        .then(result => console.log('Scheduled GSC collection:', JSON.stringify(result)))
+        .catch(() => console.error('Scheduled GSC collection failed')),
     ]));
   },
 };
