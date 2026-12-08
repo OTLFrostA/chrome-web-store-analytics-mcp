@@ -38,8 +38,12 @@ it is not a permission added to the MCP login or Chrome Web Store OAuth token.
 - `activeUsers`, `sessions`, `screenPageViews`: daily GA4 property figures.
 - `installEvents`: `eventCount` where `eventName='install'`; **not** CWS
   official installs or distinct installers.
-- `sessionSourceMedium`: source/medium breakdown; these totals need not match
-  separate overall queries in all cases, so never force reconciliation.
+- `sessionSourceMedium`: opaque source/medium string (including empty and long
+  values, or an empty DimensionValue object represented as an empty string).
+  These totals need not match separate overall queries in all cases, so never
+  force reconciliation. Channel-only dates are stored without deleting existing
+  daily totals or fabricating missing totals; malformed values and duplicate
+  date/channel keys still fail validation.
 - **Null** `installEvents` = Google did not return a matching event for that
   day; do not coerce to zero.
 - The date dimension follows the property's configured reporting timezone;

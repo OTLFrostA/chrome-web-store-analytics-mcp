@@ -76,6 +76,9 @@ test("Bright Data only acknowledges a result after the entire organic record is 
 });
 
 
+// Snapshot reads use SQLite date('now'); keep these fixtures inside the queried window.
+const snapshotDate=new Date().toISOString().slice(0,10);
+
 test("oversize Bright Data records are preserved losslessly, with Unicode-safe chunks and retry",async()=>{
   const {db,sqlite}=setup();
   try {
@@ -83,7 +86,7 @@ test("oversize Bright Data records are preserved losslessly, with Unicode-safe c
       link:"https://chromewebstore.google.com/detail/"+itemId,
       description:"🌟搜索记录".repeat(175_000)}],metadata:{complete:true}};
     const entry={keyword:"gemini exporter",market:"us/en",device:"desktop",payload:giant};
-    const write=()=>saveGoogleSearchSnapshots(db,"alice",itemId,"2026-11-04","sd_testbig",[entry]);
+    const write=()=>saveGoogleSearchSnapshots(db,"alice",itemId,snapshotDate,"sd_testbig",[entry]);
     assert.equal(await write(),1);
     const marker=sqlite.prepare("SELECT payload_json AS p FROM google_search_snapshots").get().p;
     assert.ok(JSON.parse(marker).__cws_chunked_snapshot_v1>1);
@@ -109,10 +112,10 @@ test("interrupted chunk writes do not publish a completed Bright Data snapshot",
       if(++batches===2) throw new Error("temporary D1 outage");
       return db.batch(stmts);
     }};
-    await assert.rejects(saveGoogleSearchSnapshots(dbFail,"alice",itemId,"2026-11-04","sd_interrupted",[record]),
+    await assert.rejects(saveGoogleSearchSnapshots(dbFail,"alice",itemId,snapshotDate,"sd_interrupted",[record]),
       /temporary D1 outage/);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM google_search_snapshots").get().n,0);
-    await saveGoogleSearchSnapshots(db,"alice",itemId,"2026-11-04","sd_interrupted",[record]);
+    await saveGoogleSearchSnapshots(db,"alice",itemId,snapshotDate,"sd_interrupted",[record]);
     assert.deepEqual((await getGoogleSearchSnapshots(db,"alice",itemId,30,10))[0].payload,record.payload);
   } finally {sqlite.close();}
 });
