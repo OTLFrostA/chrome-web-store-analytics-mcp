@@ -92,8 +92,51 @@ test('Empty GA4 persistence never deletes history or invents zeroes',async()=>{
     batch(){assert.fail('empty reports must not write');}};
   const args={sourceId:'source-a',dateFrom:'2026-11-06',dateTo:'2026-11-06',daily:[],channels:[]};
   assert.equal(await persistGa4Reports(db,args),0);
-  await assert.rejects(persistGa4Reports(db,{...args,channels:[{date:'2026-11-06'}]}),
-    /without daily coverage/);
+});
+test('GA4 source/medium preserves empty, omitted, nonstandard and long values',()=>{
+  const dateFrom='2026-12-06',dateTo='2026-12-07';
+  const omitted=row(dateTo,[1,1],['unused']);
+  omitted.dimensionValues[1]={};
+  const long='https://example.test/'+'a'.repeat(500)+' / referral';
+  const report=parseGa4Reports({
+    dateFrom,dateTo,total:[row(dateFrom,[5,8,9])],installs:[],
+    channels:[row(dateFrom,[1,1],['']),row(dateFrom,[1,1],['(not set)']),
+      row(dateFrom,[1,1],['app-launcher / ']),row(dateFrom,[1,1],[long]),omitted],
+  });
+  assert.equal(report.daily.length,1);
+  assert.equal(report.daily[0].installEvents,null);
+  assert.deepEqual(report.channels.map(r=>r.sourceMedium),['','(not set)','app-launcher / ',long,'']);
+  assert.equal(report.channels.at(-1).date,dateTo);
+});
+test('GA4 still rejects malformed, out-of-range and duplicate channels',()=>{
+  const dateFrom='2026-12-06',dateTo='2026-12-07';
+  const args={dateFrom,dateTo,total:[row(dateFrom,[5,8,9])],installs:[]};
+  for(const bad of [row(dateFrom,[1,1]),row(dateFrom,[1,1],[null]),row(dateFrom,[1,1],[42])])
+    assert.throws(()=>parseGa4Reports({...args,channels:[bad]}),/Invalid GA4 source\/medium/);
+  assert.throws(()=>parseGa4Reports({...args,channels:[row('2026-12-08',[1,1],['x'])]}),/outside reporting range/);
+  assert.throws(()=>parseGa4Reports({...args,channels:[row(dateFrom,[1,1],['']),row(dateFrom,[1,1],[''])]}),/Duplicate GA4 source\/medium/);
+  assert.throws(()=>parseGa4Reports({...args,channels:[row(dateFrom,['oops',1],['x'])]}),/Invalid GA4 numeric metric/);
+});
+test('Channel-only coverage preserves daily totals and original strings',async()=>{
+  const dateFrom='2026-12-06',dateTo='2026-12-07',sourceId='source-a',calls=[];
+  const db={prepare(sql){return{bind(...params){
+    assert.ok(params.length<=100);
+    assert.equal((sql.match(/\?/g)??[]).length,params.length);
+    return{sql,params};
+  }}},async batch(stmts){calls.push(stmts);}};
+  const report=parseGa4Reports({dateFrom,dateTo,total:[row(dateFrom,[5,8,9])],
+    installs:[],channels:[row(dateTo,[1,1],[''])]});
+  assert.equal(await persistGa4Reports(db,{sourceId,dateFrom,dateTo,...report}),2);
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0][0].params,[sourceId,dateFrom]);
+  assert.deepEqual(calls[0][1].params,[sourceId,dateFrom,dateTo]);
+  assert.deepEqual(calls[0].at(-1).params,[sourceId,dateTo,'',1,1]);
+  const channelOnly=parseGa4Reports({dateFrom,dateTo,total:[],installs:[],
+    channels:[row(dateTo,[1,1],['x'])]});
+  assert.equal(await persistGa4Reports(db,{sourceId,dateFrom,dateTo,...channelOnly}),1);
+  assert.equal(calls[1].length,2);
+  assert.match(calls[1][0].sql,/DELETE FROM ga4_channel_history/);
+  assert.ok(calls[1].every(s=>!s.sql.includes('ga4_daily_history')));
 });
 for(const [dayCount,channelsPerDay] of [[1,50],[7,6],[90,6]]){
   test('D1 GA4 writes '+dayCount+' days atomically with at most 100 SQL parameters',async()=>{

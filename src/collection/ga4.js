@@ -90,9 +90,14 @@ export function parseGa4Reports({total,installs,channels,dateFrom,dateTo}) {
   const breakdown=new Map();
   for(const row of channels){
     const date=parseDate(row);
-    const medium=row?.dimensionValues?.[1]?.value;
-    if(!days.has(date)||typeof medium!=='string'||!medium||medium.length>250)
+    if(date<dateFrom||date>dateTo)throw new Error('GA4 channel date outside reporting range.');
+    // DimensionValue is a Google protobuf oneof: an empty object may have no value.
+    // Preserve opaque strings, including empty and long source/medium values.
+    const dimension=row?.dimensionValues?.[1];
+    if(!dimension||typeof dimension!=='object'||Array.isArray(dimension))
       throw new Error('Invalid GA4 source/medium.');
+    const medium=Object.keys(dimension).length===0?'':dimension.value;
+    if(typeof medium!=='string')throw new Error('Invalid GA4 source/medium.');
     const key=JSON.stringify([date,medium]);
     if(breakdown.has(key))throw new Error('Duplicate GA4 source/medium.');
     breakdown.set(key,{date,sourceMedium:medium,sessions:numberAt(row,0),activeUsers:numberAt(row,1)});
@@ -116,18 +121,17 @@ export async function fetchGa4Reports({propertyId,accessToken,dateFrom,dateTo,re
 }
 export async function persistGa4Reports(db,{sourceId,dateFrom,dateTo,daily,channels}) {
   // A valid empty report has no covered dates; never delete history or invent zeros.
-  if(!daily.length){
-    if(channels.length)throw new Error('GA4 channels without daily coverage.');
-    return 0;
-  }
-  const coveredDates=daily.map(day=>day.date);
-  const datesList=coveredDates.map(()=>'?').join(',');
-  const statements=[
-    db.prepare('DELETE FROM ga4_daily_history WHERE source_id=? AND date IN ('+datesList+')')
-      .bind(sourceId,...coveredDates),
-    db.prepare('DELETE FROM ga4_channel_history WHERE source_id=? AND date IN ('+datesList+')')
-      .bind(sourceId,...coveredDates),
-  ];
+  if(!daily.length&&!channels.length)return 0;
+  const dailyDates=daily.map(day=>day.date);
+  const channelDates=[...new Set([...dailyDates,...channels.map(row=>row.date)])];
+  const statements=[];
+  // A channel-only date must not erase or fabricate a daily total.
+  if(dailyDates.length)statements.push(
+    db.prepare('DELETE FROM ga4_daily_history WHERE source_id=? AND date IN ('+dailyDates.map(()=>'?').join(',')+')')
+      .bind(sourceId,...dailyDates));
+  statements.push(
+    db.prepare('DELETE FROM ga4_channel_history WHERE source_id=? AND date IN ('+channelDates.map(()=>'?').join(',')+')')
+      .bind(sourceId,...channelDates));
   const bulkInsert=(table,columns,values)=>{
     const rowsPerStatement=Math.floor(D1_PARAMETER_LIMIT/columns.length);
     for(let i=0;i<values.length;i+=rowsPerStatement){
