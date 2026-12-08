@@ -1,5 +1,5 @@
-Deploy request: 2026-11-24 (Google subject ownership)
-Target source: 9caff54c2537b7b97baf8a42fe0ec21fbf18eeb5
-Reason: Deploy PR #22, using the verified Google OAuth subject as the sole tenant identity.
-Validation: PR #22 CI passed. Production D1 migration 0010 completed; existing source ID, history and collector settings preserved. Verify authenticated source access and reconnect GA4 authorization after deployment.
+Deploy request: 2026-12-08 (GA4 channel parsing and date coverage)
+Target source: 5f9428c6054daea60040232bc275e8a305e8b2e4
+Reason: Deploy PR #24, accepting valid GA4 source/medium strings and preserving independent reporting dates.
+Validation: PR #24 CI passed all 112 tests and Worker dry-run. No schema migration required. Verify live GA4 collection and historical readback after deployment.
 Requested by: repository owner via ChatGPT.
