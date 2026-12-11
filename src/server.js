@@ -26,6 +26,8 @@ import { beginSourceOAuth } from './source-oauth.js';
 import { disconnectDataSourceAuthorization } from './authorization-manager.js';
 import { collectGa4Source, readGa4History } from './collection/ga4.js';
 import { setGa4DailyCollection } from './collection/ga4-schedule.js';
+import { GSC_DIMENSIONS, validateGscSite, collectGscSource, readGscHistory, getGscSite, getGscSitemaps, inspectGscUrl } from './collection/gsc.js';
+import { setGscDailyCollection } from './collection/gsc-schedule.js';
 
 const securitySchemes = [{ type: "oauth2", scopes: ["cws:read"] }];
 
@@ -164,7 +166,7 @@ function createServer() {
     title: 'Register an external data source',
     description: 'Create a user-owned data source record. Registration does not grant access or enable collection.',
     inputSchema: {
-      sourceType:z.enum(['ga4','cws']),
+      sourceType:z.enum(['ga4','cws','gsc']),
       externalResourceId:z.string().min(1).max(250),
       displayName:z.string().min(1).max(250),
     },
@@ -174,6 +176,7 @@ function createServer() {
       throw new Error('GA4 property must be its numeric property ID.');
     if(sourceType==='cws'&&!/^[a-p]{32}$/.test(externalResourceId))
       throw new Error('CWS resource must be a valid extension ID.');
+    if(sourceType==='gsc')validateGscSite(externalResourceId);
     return result({source:await createDataSource(env.MCP_DB,{
       googleSub:authProps().googleSub,sourceType,externalResourceId,displayName})});
   }));
@@ -224,6 +227,61 @@ function createServer() {
   },async({sourceId,enabled})=>withErrors(async()=>{
     const googleSub=authProps().googleSub;
     return result(await setGa4DailyCollection(env.MCP_DB,{googleSub,sourceId,enabled}));
+  }));
+
+  server.registerTool('query_gsc', {
+    title:'Query Search Console and save search performance',
+    description:'Query a connected Search Console property for up to 31 Pacific reporting days of finalized Google web search data. Saves daily property clicks, impressions, CTR, average position and query/page/country/device breakdowns to D1. Missing dates are not zeros; anonymized and limited query rows need not reconcile with totals. Use get_gsc_history for breakdowns.',
+    inputSchema:{sourceId:z.string().uuid(),dateFrom:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),dateTo:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)},
+    annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true},securitySchemes,
+  },async({sourceId,dateFrom,dateTo})=>withErrors(async()=>{
+    return result(await collectGscSource({env,googleSub:authProps().googleSub,sourceId,dateFrom,dateTo}));
+  }));
+
+  server.registerTool('get_gsc_history', {
+    title:'Read saved Search Console performance',
+    description:'Read previously collected daily property totals and a paginated query/page/country/device breakdown without calling Google. Page rows use byPage aggregation; other reports use byProperty.',
+    inputSchema:{sourceId:z.string().uuid(),dateFrom:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),dateTo:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      dimension:z.enum(GSC_DIMENSIONS).default('query'),limit:z.number().int().min(1).max(500).default(200),offset:z.number().int().min(0).default(0)},
+    annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},securitySchemes,
+  },async({sourceId,dateFrom,dateTo,dimension,limit,offset})=>withErrors(async()=>{
+    return result(await readGscHistory(env.MCP_DB,{googleSub:authProps().googleSub,sourceId,dateFrom,dateTo,dimension,limit,offset}));
+  }));
+
+  server.registerTool('set_gsc_daily_collection', {
+    title:'Enable or disable daily Search Console collection',
+    description:'Opt in or out of 9 AM Pacific collection, refreshing seven finalized reporting days ending three days before today. Disabling preserves authorization and history.',
+    inputSchema:{sourceId:z.string().uuid(),enabled:z.boolean()},
+    annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},securitySchemes,
+  },async({sourceId,enabled})=>withErrors(async()=>{
+    return result(await setGscDailyCollection(env.MCP_DB,{googleSub:authProps().googleSub,sourceId,enabled}));
+  }));
+
+  server.registerTool('get_gsc_site', {
+    title:'Verify Search Console property access',
+    description:'Read the registered property and its Google permission level using that source’s independent read-only grant.',
+    inputSchema:{sourceId:z.string().uuid()},
+    annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true},securitySchemes,
+  },async({sourceId})=>withErrors(async()=>{
+    return result(await getGscSite({env,googleSub:authProps().googleSub,sourceId}));
+  }));
+
+  server.registerTool('get_gsc_sitemaps', {
+    title:'Read Search Console sitemap status',
+    description:'Read submitted sitemaps, last submission/download and Google-reported warnings/errors for the registered property. No submissions or changes.',
+    inputSchema:{sourceId:z.string().uuid()},
+    annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true},securitySchemes,
+  },async({sourceId})=>withErrors(async()=>{
+    return result(await getGscSitemaps({env,googleSub:authProps().googleSub,sourceId}));
+  }));
+
+  server.registerTool('inspect_gsc_url', {
+    title:'Inspect indexed URL in Search Console',
+    description:'Read Google’s indexed URL status and canonical/crawl information for a URL within the registered property. Not a live URL test or indexing request.',
+    inputSchema:{sourceId:z.string().uuid(),inspectionUrl:z.string().min(1).max(2048)},
+    annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true},securitySchemes,
+  },async({sourceId,inspectionUrl})=>withErrors(async()=>{
+    return result(await inspectGscUrl({env,googleSub:authProps().googleSub,sourceId,inspectionUrl}));
   }));
 
   server.registerTool('disconnect_data_source', {

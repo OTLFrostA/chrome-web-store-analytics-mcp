@@ -5,6 +5,8 @@ export const SOURCE_TYPES = Object.freeze({
     scopes:Object.freeze(['https://www.googleapis.com/auth/chromewebstore.readonly']) }),
   ga4: Object.freeze({ provider:'google', authKind:'oauth',
     scopes:Object.freeze(['https://www.googleapis.com/auth/analytics.readonly']) }),
+  gsc: Object.freeze({ provider:'google', authKind:'oauth',
+    scopes:Object.freeze(['https://www.googleapis.com/auth/webmasters.readonly']) }),
   brightdata: Object.freeze({ provider:'brightdata', authKind:'api-key', scopes:Object.freeze([]) }),
   public: Object.freeze({ provider:'public', authKind:'none', scopes:Object.freeze([]) }),
 });
