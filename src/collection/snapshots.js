@@ -42,25 +42,38 @@ export async function saveWebStoreSearchSnapshot(db, googleSub, itemId,
   return { date, saved: true };
 }
 
-// Keep individual D1 values small. Large Bright Data records can exceed the
-// original 1.5 MB JSON guard even when each result is valid and complete.
-// The primary snapshot row is an ACK: write every chunk before publishing it.
+// Legacy chunked snapshots remain readable during their seven-day retention window.
 const CHUNK_MARKER = "__cws_chunked_snapshot_v1";
-const CHUNK_CHARS = 90_000;
+const COMPACT_VERSION = 2;
+const RAW_RETENTION_DAYS = 7;
+const COMPACT_RETENTION_DAYS = 30;
+const MAX_ORGANIC_RESULTS = 100;
 
-function splitJsonText(text) {
-  const chunks = [];
-  for (let start = 0; start < text.length;) {
-    let end = Math.min(text.length, start + CHUNK_CHARS);
-    // D1 stores UTF-8. Do not cut a JavaScript UTF-16 surrogate pair in half.
-    if (end < text.length) {
-      const left = text.charCodeAt(end - 1), right = text.charCodeAt(end);
-      if (left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff) end--;
+function shortString(value, max) {
+  return typeof value === "string" ? value.slice(0, max) : null;
+}
+
+export function compactGoogleSearchRecord(record) {
+  const organic = [record?.organic, record?.organic_results, record?.results?.organic]
+    .find(Array.isArray) ?? [];
+  const results = organic.slice(0, MAX_ORGANIC_RESULTS).map((row, index) => {
+    const result = {title: shortString(row?.title, 300),
+      link: shortString(row?.link ?? row?.url, 2048)};
+    for (const field of ["global_rank", "position", "rank"]) {
+      const n = Number(row?.[field]);
+      if (Number.isInteger(n) && n > 0 && n <= 100) result[field] = n;
     }
-    chunks.push(text.slice(start, end));
-    start = end;
-  }
-  return chunks;
+    if (!("global_rank" in result || "position" in result || "rank" in result))
+      result.position = index + 1;
+    return result;
+  });
+  return {storageVersion: COMPACT_VERSION,
+    keyword: shortString(record?.keyword ?? record?.input?.keyword ??
+      record?.general?.query ?? record?.query ?? record?.search_query, 120),
+    status: record?.error || record?.status === "error" ? "provider_error" :
+      organic.length ? "ok" : "missing_organic_results",
+    resultCount: organic.length,
+    organic: results};
 }
 
 export async function saveGoogleSearchSnapshots(db, googleSub, itemId, date,
@@ -71,31 +84,40 @@ export async function saveGoogleSearchSnapshots(db, googleSub, itemId, date,
     VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(google_sub,item_id,date,keyword,market,device)
     DO UPDATE SET snapshot_id=excluded.snapshot_id,payload_json=excluded.payload_json,
     collected_at=CURRENT_TIMESTAMP`;
-  const chunkSql = `INSERT INTO google_search_snapshot_chunks
-    (google_sub,item_id,date,keyword,market,device,snapshot_id,part_index,chunk_text)
-    VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(
-      google_sub,item_id,date,keyword,market,device,snapshot_id,part_index)
-    DO UPDATE SET chunk_text=excluded.chunk_text`;
-
+  // Each compact record is an atomic acknowledgement. No new raw chunks are written.
+  // Rank history is still calculated from the unmodified provider record.
   for (const {keyword,market,device,payload} of records) {
-    const json = JSON.stringify(payload);
-    if (typeof json !== "string") throw new Error("External query response is not JSON.");
-    let payloadJson = json;
-    if (new TextEncoder().encode(json).length > MAX_JSON_BYTES) {
-      const chunks = splitJsonText(json);
-      const statements = chunks.map((chunk,partIndex) => db.prepare(chunkSql).bind(
-        googleSub,itemId,date,keyword,market,device,snapshotId,partIndex,chunk));
-      // Small batches also bound the total D1 request size.
-      for (let i = 0; i < statements.length; i += 3) {
-        await db.batch(statements.slice(i,i+3));
-      }
-      payloadJson = JSON.stringify({[CHUNK_MARKER]: chunks.length});
-    }
-    // Commit the completion marker only after every data chunk is durable.
+    const payloadJson = boundedJson(compactGoogleSearchRecord(payload));
     await db.prepare(parentSql).bind(googleSub,itemId,date,keyword,market,device,
       snapshotId,payloadJson).run();
   }
   return records.length;
+}
+
+function cutoffDate(now, days) {
+  const date = new Date(localDay(now) + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() - days + 1);
+  return date.toISOString().slice(0,10);
+}
+
+// Run independently of provider polling, even for inactive accounts. Limit each
+// delete to 200 rows; hourly invocations steadily clear any large legacy backlog.
+// Delete parent markers before fragments so reads cannot encounter dangling markers.
+export async function pruneGoogleSearchSnapshots(db, now = Date.now()) {
+  const rawCutoff = cutoffDate(now, RAW_RETENTION_DAYS);
+  const compactCutoff = cutoffDate(now, COMPACT_RETENTION_DAYS);
+  const parent = await db.prepare(`DELETE FROM google_search_snapshots WHERE rowid IN (
+    SELECT rowid FROM google_search_snapshots
+    WHERE date < ? OR (date < ? AND substr(payload_json,1,20) <> '{"storageVersion":2,')
+    LIMIT 200)`).bind(compactCutoff,rawCutoff).run();
+  const chunks = await db.prepare(`DELETE FROM google_search_snapshot_chunks WHERE rowid IN (
+    SELECT c.rowid FROM google_search_snapshot_chunks c
+    WHERE NOT EXISTS (SELECT 1 FROM google_search_snapshots s WHERE
+      s.google_sub=c.google_sub AND s.item_id=c.item_id AND s.date=c.date
+      AND s.keyword=c.keyword AND s.market=c.market AND s.device=c.device
+      AND s.snapshot_id=c.snapshot_id AND substr(s.payload_json,1,20) <> '{"storageVersion":2,')
+    LIMIT 200)`).bind().run();
+  return {snapshots: Number(parent.meta?.changes ?? 0), chunks: Number(chunks.meta?.changes ?? 0)};
 }
 
 export async function getRatingHistory(db, googleSub, itemId, days = 90) {
@@ -144,7 +166,7 @@ export async function getGoogleSearchSnapshots(db, googleSub, itemId, days = 30,
       }
       payload = JSON.parse(parts.map(part=>part.chunkText).join(""));
     }
-    output.push({...row,payload});
+    output.push({...row,payload:payload?.storageVersion === COMPACT_VERSION ? payload : compactGoogleSearchRecord(payload)});
   }
   return output;
 }

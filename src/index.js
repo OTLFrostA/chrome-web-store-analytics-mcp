@@ -6,6 +6,7 @@ import { publicPage } from "./public-pages.js";
 import { makeCodeVerifier, googleAuthorizeUrl, exchangeCode, fetchGoogleIdentity, googleOAuthUserId } from "./google.js";
 import { oauthOptions, authorizedGoogleIdentity } from "./oauth-options.js";
 import { protectRegistration } from "./registration.js";
+import { pruneGoogleSearchSnapshots } from "./collection/snapshots.js";
 import { handleCollectionSchedule } from "./collection/runner.js";
 import { collectScheduledGa4 } from './collection/ga4-schedule.js';
 import { completeSourceOAuth } from './source-oauth.js';
@@ -160,6 +161,9 @@ export default {
       handleCollectionSchedule(bindings, controller.scheduledTime)
         .then(result => console.log('Scheduled CWS collection:', JSON.stringify(result)))
         .catch(() => console.error('Scheduled CWS collection failed')),
+      pruneGoogleSearchSnapshots(bindings.MCP_DB, controller.scheduledTime)
+        .then(result => console.log('Google search snapshot retention:', JSON.stringify(result)))
+        .catch(() => console.error('Google search snapshot retention failed')),
       collectScheduledGa4(bindings, controller.scheduledTime)
         .then(result => console.log('Scheduled GA4 collection:', JSON.stringify(result)))
         .catch(() => console.error('Scheduled GA4 collection failed')),

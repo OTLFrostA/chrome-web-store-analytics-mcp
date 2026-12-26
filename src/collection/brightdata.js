@@ -334,8 +334,8 @@ export async function pollBrightDataRun({env,googleSub,itemId,runId,apiKey,reque
     }
     try {results = parseBrightDataSnapshot(payload,job.keywords,itemId);}
     catch {results=job.keywords.map(entry=>({entry,status:'error',errorCode:'invalid_snapshot_shape'}));}
-    // Save every returned keyword record, including the full organic result
-    // list, before marking this asynchronous query as complete.
+    // Save a compact result list for every returned keyword before ACK.
+    // Rank calculations above use the original, unmodified response.
     const records=snapshotRecords(payload);
     if (records) {
       const byTerm=new Map();

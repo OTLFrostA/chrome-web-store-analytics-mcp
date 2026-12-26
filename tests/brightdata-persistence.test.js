@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {submitBrightDataRankings,pollBrightDataRun} from "../src/collection/brightdata.js";
-import {saveGoogleSearchSnapshots,getGoogleSearchSnapshots} from "../src/collection/snapshots.js";
+import {saveGoogleSearchSnapshots,getGoogleSearchSnapshots,compactGoogleSearchRecord,pruneGoogleSearchSnapshots} from "../src/collection/snapshots.js";
 
 const itemId="ldpbiafkgjlaooeplkiooljccpalpkgf";
 const now=Date.UTC(2026,10,4,16);
@@ -38,7 +38,7 @@ function setup(){
   return {db,sqlite,kv,kvValues};
 }
 
-test("Bright Data only acknowledges a result after the entire organic record is stored",async()=>{
+test("Bright Data only acknowledges a result after the compact organic record is stored",async()=>{
   const {db,sqlite,kv,kvValues}=setup();
   try{
     const env={MCP_DB:db,OAUTH_KV:kv};
@@ -68,7 +68,8 @@ test("Bright Data only acknowledges a result after the entire organic record is 
       runId,apiKey:"fixture",request});
     assert.equal(finished.status,"succeeded");
     const snapshot=sqlite.prepare("SELECT payload_json AS payload FROM google_search_snapshots WHERE google_sub='alice'").get();
-    assert.deepEqual(JSON.parse(snapshot.payload),providerRecord);
+    assert.deepEqual(JSON.parse(snapshot.payload),compactGoogleSearchRecord(providerRecord));
+    assert.equal(sqlite.prepare("SELECT rank FROM google_search_history").get().rank,2);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM google_search_snapshots WHERE google_sub='bob'").get().n,0);
     assert.equal(sqlite.prepare("SELECT status FROM collector_runs").get().status,"succeeded");
     assert.equal(kvValues.size,0);
@@ -79,43 +80,60 @@ test("Bright Data only acknowledges a result after the entire organic record is 
 // Snapshot reads use SQLite date('now'); keep these fixtures inside the queried window.
 const snapshotDate=new Date().toISOString().slice(0,10);
 
-test("oversize Bright Data records are preserved losslessly, with Unicode-safe chunks and retry",async()=>{
+test("oversize Bright Data records remain bounded and are never chunked",async()=>{
   const {db,sqlite}=setup();
   try {
-    const giant={keyword:"gemini exporter",organic:[{position:1,
+    const giant={keyword:"gemini exporter",organic:[{position:1,title:"Our extension",
       link:"https://chromewebstore.google.com/detail/"+itemId,
       description:"🌟搜索记录".repeat(175_000)}],metadata:{complete:true}};
     const entry={keyword:"gemini exporter",market:"us/en",device:"desktop",payload:giant};
     const write=()=>saveGoogleSearchSnapshots(db,"alice",itemId,snapshotDate,"sd_testbig",[entry]);
     assert.equal(await write(),1);
-    const marker=sqlite.prepare("SELECT payload_json AS p FROM google_search_snapshots").get().p;
-    assert.ok(JSON.parse(marker).__cws_chunked_snapshot_v1>1);
     const stored=await getGoogleSearchSnapshots(db,"alice",itemId,30,10);
-    assert.deepEqual(stored[0].payload,giant);
-    assert.equal(await write(),1); // retries upsert the same chunks
-    const count=sqlite.prepare("SELECT COUNT(*) AS n FROM google_search_snapshot_chunks").get().n;
-    assert.equal(count,JSON.parse(marker).__cws_chunked_snapshot_v1);
-    sqlite.prepare("DELETE FROM google_search_snapshot_chunks WHERE part_index=0").run();
-    await assert.rejects(getGoogleSearchSnapshots(db,"alice",itemId,30,10),/chunks are incomplete/);
+    assert.deepEqual(stored[0].payload,{storageVersion:2,keyword:"gemini exporter",
+      status:"ok",resultCount:1,organic:[{title:"Our extension",
+        link:"https://chromewebstore.google.com/detail/"+itemId,position:1}]});
     assert.equal(await write(),1);
-    assert.deepEqual((await getGoogleSearchSnapshots(db,"alice",itemId,30,10))[0].payload,giant);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM google_search_snapshot_chunks").get().n,0);
+    assert.ok(sqlite.prepare("SELECT length(payload_json) AS n FROM google_search_snapshots").get().n<500);
   } finally {sqlite.close();}
 });
 
-test("interrupted chunk writes do not publish a completed Bright Data snapshot",async()=>{
+test("compaction handles alternate provider shapes and bounds organic fields",()=>{
+  const record={input:{keyword:"test"},results:{organic:Array.from({length:110},(_,i)=>({
+    title:"x".repeat(2000),url:"https://example.test/"+ "a".repeat(5000),global_rank:i+1,
+    description:"ignore",
+  }))}};
+  const result=compactGoogleSearchRecord(record);
+  assert.equal(result.resultCount,110);
+  assert.equal(result.organic.length,100);
+  assert.equal(result.organic[0].title.length,300);
+  assert.equal(result.organic[0].link.length,2048);
+  assert.equal(result.organic[0].global_rank,1);
+  assert.equal(result.organic[0].description,undefined);
+  assert.equal(compactGoogleSearchRecord({error:"secret"}).status,"provider_error");
+});
+
+test("retention preserves compact history for 30 days and legacy chunks for 7",async()=>{
   const {db,sqlite}=setup();
   try {
-    const record={keyword:"gemini exporter",market:"us/en",device:"desktop",
-      payload:{keyword:"gemini exporter",organic:[{title:"x".repeat(2_000_000)}]}};
-    let batches=0;
-    const dbFail={...db,async batch(stmts){
-      if(++batches===2) throw new Error("temporary D1 outage");
-      return db.batch(stmts);
-    }};
-    await assert.rejects(saveGoogleSearchSnapshots(dbFail,"alice",itemId,snapshotDate,"sd_interrupted",[record]),
-      /temporary D1 outage/);
-    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM google_search_snapshots").get().n,0);
-    await saveGoogleSearchSnapshots(db,"alice",itemId,snapshotDate,"sd_interrupted",[record]);
-    assert.deepEqual((await getGoogleSearchSnapshots(db,"alice",itemId,30,10))[0].payload,record.payload);
+    const today="2026-12-26";
+    const insert=sqlite.prepare("INSERT INTO google_search_snapshots (google_sub,item_id,date,keyword,market,device,snapshot_id,payload_json) VALUES (?,?,?,?,?,?,?,?)");
+    const chunk=sqlite.prepare("INSERT INTO google_search_snapshot_chunks (google_sub,item_id,date,keyword,market,device,snapshot_id,part_index,chunk_text) VALUES (?,?,?,?,?,?,?,?,?)");
+    for(const [date,keyword,legacy] of [["2026-11-26","expired compact",false],
+      ["2026-11-27","keep compact",false],["2026-12-19","expired raw",true],["2026-12-20","keep raw",true]]){
+      const base=["alice",itemId,date,keyword,"us/en","desktop","sd_test123"];
+      insert.run(...base,legacy?'{"__cws_chunked_snapshot_v1":1}':JSON.stringify(compactGoogleSearchRecord({keyword})));
+      if(legacy)chunk.run(...base,0,'{"organic":[]}');
+    }
+    chunk.run("alice",itemId,today,"orphan","us/en","desktop","sd_orphan",0,"{}");
+    sqlite.prepare("INSERT INTO google_search_history (google_sub,item_id,date,keyword,market,device,status) VALUES (?,?,?,?,?,?,?)")
+      .run("alice",itemId,"2026-11-01","old history","us/en","desktop","not_found");
+    const cleaned=await pruneGoogleSearchSnapshots(db,Date.UTC(2026,11,26,16));
+    assert.deepEqual(cleaned,{snapshots:2,chunks:2});
+    assert.deepEqual(sqlite.prepare("SELECT keyword FROM google_search_snapshots ORDER BY keyword").all().map(r=>r.keyword),["keep compact","keep raw"]);
+    assert.equal(sqlite.prepare("SELECT keyword FROM google_search_snapshot_chunks").get().keyword,"keep raw");
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM google_search_history").get().n,1);
+    assert.deepEqual(await pruneGoogleSearchSnapshots(db,Date.UTC(2026,11,26,16)),{snapshots:0,chunks:0});
   } finally {sqlite.close();}
 });

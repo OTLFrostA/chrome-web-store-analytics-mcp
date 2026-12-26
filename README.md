@@ -25,7 +25,7 @@ Explore your Chrome extension's analytics, ratings, reviews, publishing status, 
 
 Every successful external query saves its useful results to account-scoped history, whether you query manually or enable Cron. Removing a linked extension clears its saved history.
 
-Analytics and reviews use Google's official Chrome Web Store API. Metrics can lag and the API provides up to **90 complete days** per live query. Chrome Web Store keyword ranking uses public search results, not an official ranking API. Optional **Google organic search** ranking uses your own [Bright Data](https://brightdata.com/) API key; you can configure it privately through the MCP.
+Analytics and reviews use Google's official Chrome Web Store API. Metrics can lag and the API provides up to **90 complete days** per live query. Chrome Web Store keyword ranking uses public search results, not an official ranking API. Optional **Google organic search** ranking uses your own [Bright Data](https://brightdata.com/) API key; you can configure it privately through the MCP. Google rank history remains durable; keyword snapshots retain up to 100 ranked URLs and titles for 30 days. Raw legacy snapshots expire after 7 days; hourly maintenance removes expired snapshots and unused chunks.
 
 ## Self-host on Cloudflare
 

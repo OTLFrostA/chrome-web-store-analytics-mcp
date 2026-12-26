@@ -621,8 +621,8 @@ function createServer() {
   }));
 
   server.registerTool("get_search_snapshots", {
-    title:"Read saved full Web Store and Google search result snapshots",
-    description:"Read previously persisted keyword search results from D1 without any provider request. Google organic results are the full Bright Data records; this endpoint never exposes API keys.",
+    title:"Read saved Web Store and compact Google search result snapshots",
+    description:"Read previously persisted keyword search results from D1 without any provider request. Google organic snapshots retain up to 100 ranked URLs and titles for 30 days, not raw provider metadata; this endpoint never exposes API keys.",
     inputSchema:{itemId:z.string().optional(),source:z.enum(["webstore","google"]),
       days:z.number().int().min(1).max(365).default(30),
       limit:z.number().int().min(1).max(30).default(5)},
