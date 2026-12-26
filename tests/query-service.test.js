@@ -8,7 +8,7 @@ import {
 } from "../src/query-service.js";
 import {
   getRatingHistory,getStatusEvents,getWebStoreSearchSnapshots,getGoogleSearchSnapshots,
-  saveGoogleSearchSnapshots,
+  saveGoogleSearchSnapshots,compactGoogleSearchRecord,
 } from "../src/collection/snapshots.js";
 
 const id="ldpbiafkgjlaooeplkiooljccpalpkgf";
@@ -136,7 +136,7 @@ test("webstore ranked search snapshots retain every returned result, not only ou
   }finally{sqlite.close();}
 });
 
-test("full Bright Data records are stored without leaking between users",async()=>{
+test("compact Bright Data records are stored without leaking between users",async()=>{
   const {db,sqlite}=database();
   try{
     const payload={keyword:"gemini exporter",organic:[
@@ -147,7 +147,7 @@ test("full Bright Data records are stored without leaking between users",async()
       [{keyword:"gemini exporter",market:"us/en",device:"desktop",payload}]);
     const results=await getGoogleSearchSnapshots(db,"alice",id,365);
     assert.equal(results.length,1);
-    assert.deepEqual(results[0].payload,payload);
+    assert.deepEqual(results[0].payload,compactGoogleSearchRecord(payload));
     assert.deepEqual(await getGoogleSearchSnapshots(db,"bob",id,365),[]);
     sqlite.prepare("DELETE FROM user_extensions WHERE google_sub=? AND item_id=?").run("alice",id);
     assert.deepEqual(await getGoogleSearchSnapshots(db,"alice",id,365),[]);

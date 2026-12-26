@@ -55,7 +55,7 @@ export function publicPage(pathname) {
     "<p>Google organic ranking is opt-in and uses each user's own Bright Data API token. " +
     "The token is verified and stored encrypted with AES-GCM in Cloudflare KV, never in D1 or source control. " +
     "Bright Data receives your token and selected queries; your account determines provider quotas and billing. " +
-    "We store selected keyword settings, request budgets, rank history and full returned search result records " +
+    "We store selected keyword settings, request budgets, rank history and compact organic result snapshots (up to 100 ranked URLs and titles for 30 days) " +
     "in account-scoped D1. A local configurable budget and daily deduplication limit billable requests. " +
     "You can remove the Bright Data key independently while retaining historical results.</p>" +
     "<h2>Service providers and logs</h2>" +
