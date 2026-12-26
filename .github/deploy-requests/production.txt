@@ -1,5 +1,5 @@
-Deploy request: 2026-12-08 (GA4 channel parsing and date coverage)
-Target source: 5f9428c6054daea60040232bc275e8a305e8b2e4
-Reason: Deploy PR #24, accepting valid GA4 source/medium strings and preserving independent reporting dates.
-Validation: PR #24 CI passed all 112 tests and Worker dry-run. No schema migration required. Verify live GA4 collection and historical readback after deployment.
+Deploy request: 2026-12-26 (compact Google search snapshots and retention)
+Target source: 07dc605dfad3a0c23d3add6cfaab1723164d25c1
+Reason: Production D1 reached its 500 MB limit. Cleanup verified structured history unchanged; deploy PR #25 to prevent raw snapshot accumulation.
+Validation: All 113 local tests and PR CI (including Wrangler dry-run) passed. No schema migration required. Verify live Worker and collector writes after deployment.
 Requested by: repository owner via ChatGPT.
